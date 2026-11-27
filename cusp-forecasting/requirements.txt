@@ -1,0 +1,6 @@
+numpy>=1.24,<3
+pandas>=2,<4
+pyarrow>=14
+scikit-learn>=1.2
+xgboost>=2,<4
+catboost>=1.2.8,<2
