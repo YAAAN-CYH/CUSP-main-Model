@@ -6,17 +6,45 @@ CUSP 是一个多模态血糖预测研究项目，探索在连续血糖监测（
 
 ## 最新优化版
 
-新版使用过去 4 小时的 CGMacros 数据。15 分钟预测采用 XGBoost＋TEFN 加权融合。30 和 60 分钟改用 XGBoost＋CatBoost＋Ridge 加权融合，并用个人已经测得的 CGM 读数校正偏差。运行时使用 `--ensemble-profile optimized`。
+用过去 4 小时的 CGMacros 数据预测未来血糖。新版按预测时距选择融合模型。
 
-相对上一版，四组回测的整体 60 分钟 RMSE 均下降 0.11 至 0.44 mg/dL。最终配置在新留出组的 60 分钟 RMSE 从 22.65 降至 22.33 mg/dL，餐后发出的 60 分钟预测从 29.86 降至 28.15 mg/dL。该组的整体 30 分钟 RMSE 从 15.57 升至 15.61 mg/dL。[优化版运行说明](cusp-forecasting/README.md#run-the-optimized-cgmacros-profile) · [四组回测汇总](cusp-forecasting/reports/cgmacros_optimized_profile_metrics.csv) · [此前版本说明](cusp-forecasting/UPDATE_2026-12-01.md)
+| 预测时距 | 加权融合 | 个人血糖校正 |
+|---|---|---|
+| 15 分钟 | XGBoost＋TEFN | 关闭 |
+| 30、60 分钟 | XGBoost＋CatBoost＋Ridge | 启用，仅使用预测发出时已经测到的 CGM 读数 |
+
+### 运行优化版
+
+从 [PhysioNet](https://physionet.org/content/cgmacros/1.0.0/) 获取 CGMacros 1.0.0。把命令中的 ZIP 路径替换成本机路径。以下命令复现最终留出组的回测。
+
+```sh
+cd cusp-forecasting
+python -m pip install -r requirements-cgmacros.txt
+python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zip --ensemble-profile optimized --seed 321 --save-predictions --out output/cgmacros_optimized
+```
+
+仅使用 CPU 时添加 `--device cpu`。`--save-predictions` 会导出 `test_predictions.csv`，包含目标时间、实测血糖和两个版本的预测。[详细运行说明](cusp-forecasting/README.md#run-the-optimized-cgmacros-profile)
+
+### CGMacros 回测结果
+
+数值为旧版 → 优化版的 RMSE，单位为 mg/dL，越低越好。每组有 7 名留出测试参与者，组间测试人员不重叠。前三组用于选定配置，种子 321 是配置确定后运行的复核。餐后列统计进餐后 90 分钟内发出的 60 分钟预测。
+
+| 随机种子 | 测试窗口 | 15 分钟 | 30 分钟 | 60 分钟 | 餐后 60 分钟预测 |
+|---|---:|---:|---:|---:|---:|
+| 42 | 3,196 | 11.29 → 11.29 | 17.99 → 17.82 | 26.20 → 25.81 | 37.32 → 36.60 |
+| 43 | 3,200 | 10.51 → 10.51 | 17.84 → 17.74 | 26.28 → 26.17 | 36.26 → 36.50 |
+| 48 | 3,159 | 11.50 → 11.50 | 18.09 → 17.91 | 25.55 → 25.11 | 33.63 → 32.98 |
+| 321 | 3,210 | 9.03 → 9.03 | 15.57 → 15.61 | 22.65 → 22.33 | 29.86 → 28.15 |
+
+四组的 60 分钟整体 RMSE 均下降 0.11 至 0.44 mg/dL。最终复核组的 30 分钟整体误差略有上升，60 分钟整体降幅的配对 95% 区间跨零。[完整 RMSE 和 MAE](cusp-forecasting/reports/cgmacros_optimized_profile_metrics.csv) · [配对差值和区间](cusp-forecasting/reports/cgmacros_optimized_profile_paired.csv) · [此前版本说明](cusp-forecasting/UPDATE_2026-12-01.md)
 
 ## 项目内容
 
-- **预测模型**使用 XGBoost 和 TEFN，支持输出融合，并提供 Ridge 和 CatBoost 对照。
+- **预测模型**支持 XGBoost、TEFN、CatBoost 和 Ridge，可比较单模型和加权融合。
 - **多模态输入**包括可见的 CGM、心率、皮肤电、皮温、三轴加速度、血容量脉搏（BVP）、心搏间期（IBI）和饮食营养。扩展模式可使用研究记录的性别。预测前已取得的 HbA1c 可选接入。
 - **评估设计**按受试者留出测试，设有 15 种 CGM 可见条件。预测区间使用独立受试者校准。
 
-## 快速运行
+## BIG IDEAs Lab 快速运行
 
 从 [PhysioNet](https://physionet.org/content/big-ideas-lab-glycemic-wearable/1.1.3/) 获取并解压 BIG IDEAs Lab 数据集 v1.1.3。将 `--data` 指向包含 `001` 至 `016` 受试者目录和 `Demographics.csv` 的文件夹。在仓库根目录执行下列命令，先验证一折。
 
@@ -28,7 +56,7 @@ python XGBOOSTmodel/glucose_prediction.py --data /path/to/big-ideas --feature-se
 
 完整评估时省略 `--fold 001`。TEFN 与双模型融合还需要 PyTorch 和 `pypots==1.5`。各入口、输出字段和区间参数见 [运行指南](cusp-forecasting/README.md)。
 
-## 同一批测试窗口的结果
+## BIG IDEAs Lab 回测结果
 
 以下是 16 名受试者、35,255 个配对窗口的 30 分钟 CatBoost 预测。RMSE 按受试者等权计算，单位为 mg/dL。
 
