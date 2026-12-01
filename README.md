@@ -4,6 +4,10 @@ CUSP 是一个多模态血糖预测研究项目，探索在连续血糖监测（
 
 [CUSP 项目主页](https://yihanzhang-unc.github.io/Home/CUSP/) · [预测代码](cusp-forecasting/) · [实验说明](cusp-forecasting/CUSP_FUSION.md) · [汇总结果](cusp-forecasting/reports/density_ablation_metrics.csv)
 
+## 最新模型
+
+使用过去 4 小时的 CGMacros 数据，以 XGBoost 和 TEFN 的加权融合预测未来 15、30 或 60 分钟的血糖。30 和 60 分钟预测可用个人已经测得的连续血糖读数校正近期偏差。两组受试者留出回测的 60 分钟 RMSE 分别从 28.10 降至 26.20、从 26.72 降至 26.28 mg/dL。[更新说明和复现命令](cusp-forecasting/UPDATE_2026-12-01.md) · [配对汇总结果](cusp-forecasting/reports/cgmacros_personal_calibration.csv)
+
 ## 项目内容
 
 - **预测模型**使用 XGBoost 和 TEFN，支持输出融合，并提供 Ridge 和 CatBoost 对照。

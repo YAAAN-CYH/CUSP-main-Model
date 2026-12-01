@@ -1,6 +1,6 @@
 # CUSP glucose forecasting
 
-CUSP compares glucose forecasts from XGBoost, TEFN, Ridge and CatBoost using participant-held-out evaluation on [BIG IDEAs Lab 1.1.3](https://physionet.org/content/big-ideas-glycemic-wearable/1.1.3/). The models can forecast 15, 30 or 60 minutes ahead. The same evaluation runner covers dense CGM and simulated schedules with four, two, one or zero recent readings.
+CUSP compares glucose forecasts from XGBoost, TEFN, Ridge and CatBoost using participant-held-out evaluation on [BIG IDEAs Lab 1.1.3](https://physionet.org/content/big-ideas-lab-glycemic-wearable/1.1.3/). The models can forecast 15, 30 or 60 minutes ahead. The same evaluation runner covers dense CGM and simulated schedules with four, two, one or zero recent readings.
 
 ## Run the extended experiment
 
@@ -18,3 +18,77 @@ The extended inputs include CGM when visible, heart rate, EDA, temperature, thre
 Use `--intervals` to reserve separate calibration participants, or `--fusion` to train the two-model fusion. `--paired-density` matches the same eligible forecast origins across all CGM schedules, including the no-CGM condition. The masks applied to those windows determine which glucose observations reach the model.
 
 See [the experiment guide](CUSP_FUSION.md) and [aggregate metrics](reports/density_ablation_metrics.csv) for the five matched density comparisons. Obtain the dataset directly from PhysioNet under its published access terms.
+
+## Test on CGMacros
+
+The external evaluation fits XGBoost and TEFN on BIG IDEAs and uses separate BIG IDEAs participants for model selection, fusion weights and optional interval calibration. It scores the frozen models on [CGMacros 1.0.0](https://physionet.org/content/cgmacros/1.0.0/) using Dexcom glucose history and time of day as shared inputs.
+
+```sh
+python run_cgmacros_external.py --data /path/to/big-ideas --cgmacros /path/to/CGMacros_dateshifted365.zip --intervals
+```
+
+The runner reads the original ZIP directly. The [dataset paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC12462512/) describes how the published one-minute glucose was interpolated between five-minute Dexcom readings. For each uninterrupted run, the loader infers the five-minute phase from changes in slope and checks that integer values on that phase reproduce the published interpolation. It retains those five-minute values and drops runs with ambiguous phases. This retrospective reconstruction estimates the original sample grid from the release, so eligibility is conditional on recoverable runs.
+
+Both dense and two-reading tests score the same origins and targets. The sparse test exposes readings from 15 and 75 minutes before issuance. The common eligibility rule requires a complete 60-minute reference trajectory even for the default 30-minute forecast. Use `--horizon-min 15` or `--horizon-min 60` to test other lead times. Outputs include aggregate errors, paired comparisons, run settings and, with `--intervals`, empirical interval coverage and width on the external cohort. The default output path depends on the lead time and interval setting.
+
+## Fine-tune TiRex-2
+
+`train_tirex2.py` fine-tunes the public [NX-AI/TiRex-2 weights](https://huggingface.co/NX-AI/TiRex-2). It uses the differentiable forward path from the pinned `tirex-2==0.5.0` release and trains on 15-, 30- and 60-minute glucose targets jointly. By default it updates the original output projection. `--trainable full` unfreezes the backbone and uses more memory.
+
+Install `requirements-tirex2.txt` in an environment with Python 3.11+ and PyTorch 2.8+. For GPU training, install a CUDA-enabled PyTorch first. The following examples use a separate environment for the TiRex-2 dependencies.
+
+```sh
+python -m pip install -r requirements-tirex2.txt
+python train_tirex2.py --cgmacros /path/to/CGMacros_dateshifted365.zip --epochs 1 --max-windows-per-person 4
+python train_tirex2.py --cgmacros /path/to/CGMacros_dateshifted365.zip --cgm-mode g2_a15 --past-time
+```
+
+The first command checks the pipeline on a small sample. The second uses the full available split with two visible glucose readings and adds past time-of-day covariates. Omit `--cgm-mode` for dense CGM. Supply `--cgmacros` with the original ZIP or its enclosing folder on other machines. `--train-on bigideas --data /path/to/big-ideas` trains on BIG IDEAs. Add `--test-on-cgmacros` to reserve all CGMacros participants for external testing.
+
+The runner reuses verified five-minute Dexcom segments and separates participants for training, validation and testing. The default training stride uses one window out of every three per participant. Set `--train-stride 1` to use every eligible training window. `--checkpoint` accepts a Hugging Face model ID or a local directory containing `config.json` and `model.safetensors`.
+
+Each run saves `training.csv`, `metrics.csv` and `run.json` under `output/`. Metrics compare the most recent visible glucose, the pretrained checkpoint and the fine-tuned checkpoint on the same test windows. The `checkpoint/` directory reloads with `tirex2.load_model`. For matching inference settings, use `pad_context=False, tta_diff=False, tta_sign_flip=False` and the same input features as the training run. When loading directly on Windows without the MSVC compiler, set `TORCH_COMPILE_DISABLE=1` before importing TiRex-2.
+
+## Compare multimodal CGMacros ensembles
+
+The [latest update](UPDATE_2026-12-01.md) documents the selected configuration, both held-out results and commands for reproducing them.
+
+Run the experiment with XGBoost, PyPOTS, PyTorch and Pillow installed. The primary model is the weighted XGBoost and TEFN ensemble. Add `--include-tirex2` to run the full three-model comparison using TiRex-2 with `requirements-tirex2.txt` installed. Use `--cgmacros` to supply the ZIP or its enclosing directory. Add `--device cpu` to run without a CUDA-enabled PyTorch installation.
+
+```sh
+python -m pip install -r requirements-cgmacros.txt
+python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zip --out output/cgmacros_multimodal_ensembles
+```
+
+The experiment uses four hours of history, reconstructs the five-minute Dexcom and fifteen-minute Libre observation phases, and adds wearable activity and heart-rate history. Meal starts encode breakfast, lunch, dinner and snacks. Total calories, carbohydrate, protein, fat, fiber, consumed proportion and any recorded sugar become available at the uniquely matched post-meal photograph. Photographs are represented by colour and edge statistics from already available images. Enrollment profiles include participant characteristics, laboratory and fingerstick glucose measurements, gut-health scores and a training-participant PCA of taxon indicators. The experiment assumes those baseline reports are available and represents missing values explicitly. See the [CGMacros data description](https://physionet.org/content/cgmacros/1.0.0/).
+
+XGBoost uses detailed tabular features. TEFN and the optional TiRex-2 model use source-specific compressed channels fit on training participants. Base-model tuning, blend-weight fitting and testing use separate participants. The runner scores equal weights and nonnegative weights learned for each forecast lead. The output includes aggregate errors, paired differences, learned weights, input coverage and run settings.
+
+### Early meal information
+
+For the weighted fusion benchmark, add meal-start photo estimates using the local embeddings prepared from the CGMacros archive.
+
+```sh
+python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zip --early-meal-photos output/cgmacros_early_meal_assets/meal_start_embeddings.npz --out output/cgmacros_early_meals
+```
+
+The photo path uses frozen MobileNetV3 Small features to estimate calories, carbohydrate, protein, fat and fiber. The nutrient estimator is cross-fitted by participant for training rows and fit on training participants for all other participants. Estimates become available at the time-stamped meal-start image while the current meal's intake is unconfirmed. A later meal-start event or a paired intake report supersedes the estimate. Confirmed intake continues to use the corresponding post-meal evidence. Generate embeddings with prepare_cgmacros_meal_photos.py using official MobileNetV3 Small weights and compatible PyTorch and torchvision builds.
+
+Use --planned-meals for real time-stamped planned menus. A CSV row uses shifted local timestamps on the same axis as the participant's CGMacros records.
+
+```csv
+subject_id,logged_at,meal_at,meal_type,calories,carbs,protein,fat,fiber
+cgmacros-001,2026-01-01 07:45,2026-01-01 08:00,breakfast,425,49,21,16,6
+```
+
+Plans are visible once recorded and within 60 minutes before the scheduled start or four hours afterward. A later update for the same scheduled meal applies at its own logging time. The runner can train with actual historical plans passed through this interface. Use real recording times when constructing such a file.
+
+### Personal calibration
+
+Add `--personal-calibration` to the weighted fusion command to use a participant's previously resolved forecast errors as a bias correction. This option defaults to 30- and 60-minute forecasts. Use `--personal-calibration-horizons 15 30 60` to reproduce the comparison that also evaluated 15-minute corrections.
+
+```sh
+python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zip --personal-calibration --out output/cgmacros_personal_calibration
+```
+
+The replay uses the original forecast error only once the corresponding glucose measurement time has arrived, assumes that the measurement is available at that time, and skips missing observations. Each correction requires at least three resolved forecasts in the selected lookback. The validation participants determine the lookback length, whether to prefer comparable meal context, and how much of the estimated bias to add for each prediction horizon. The held-out run reports original and corrected predictions' aggregate errors and paired participant-level differences.

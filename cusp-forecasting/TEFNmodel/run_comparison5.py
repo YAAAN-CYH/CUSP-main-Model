@@ -138,7 +138,7 @@ def fit_tefn_batches(tefn, norm_x, norm_y, indices, val_weights, args):
     return output, best_epoch
 
 
-def tefn_candidates(samples, indices, val_weights, args):
+def tefn_candidates(samples, indices, val_weights, args, *, variants=None):
     """Train TEFN point forecasts with training-patient scaling and horizon-specific early stopping."""
     import torch
     from pypots.forecasting import TEFN
@@ -146,11 +146,12 @@ def tefn_candidates(samples, indices, val_weights, args):
 
     train, val = indices["train"], indices["validation"]
     horizon = samples.targets.shape[1]
-    variants = [
-        ("direct_baseline", 24, False),
-        ("residual_24", 24, True),
-        ("residual_12", 12, True),
-    ]
+    if variants is None:
+        variants = [
+            ("direct_baseline", 24, False),
+            ("residual_24", 24, True),
+            ("residual_12", 12, True),
+        ]
     reports, predictions = [], {}
     for name, steps, residual in variants:
         random.seed(args.seed)

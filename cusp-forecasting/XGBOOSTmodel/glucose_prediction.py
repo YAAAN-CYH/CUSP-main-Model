@@ -59,7 +59,7 @@ def tree_features(samples, feature_names):
 
     derived = {}
     standard_signals = ("glucose", "hr", "activity", "eda", "temp")
-    for signal in (*standard_signals, *[name for name in SENSOR_FEATURES if name in feature_names]):
+    for signal in (name for name in (*standard_signals, *SENSOR_FEATURES) if name in feature_names):
         channel = x[:, :, feature_names.index(signal)]
         steps_to_check = (3, 6, 12, 24) if signal in standard_signals else (3, 12)
         for steps in steps_to_check:

@@ -14,9 +14,7 @@ from TEFNmodel import glucose_data5 as gd
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DATASET_FOLDER = "big-ideas-lab-glycemic-variability-and-wearable-device-data-1.1.3"
-LOCAL_DATA_DIR = Path(r"D:\cyh_use\cyh_study_other") / DATASET_FOLDER
-DEFAULT_DATA_DIR = Path(os.environ.get("CUSP_DATA_DIR", LOCAL_DATA_DIR if LOCAL_DATA_DIR.is_dir()
-                                       else PROJECT_ROOT / "data" / DATASET_FOLDER))
+DEFAULT_DATA_DIR = Path(os.environ.get("CUSP_DATA_DIR", PROJECT_ROOT / "data" / DATASET_FOLDER))
 WINDOW = 24
 FEATURES = ["glucose", "hr", "activity", "eda", "temp", *gd.MEAL_FEATURES]
 FREQUENCY = pd.Timedelta(gd.FREQ)
@@ -42,7 +40,8 @@ class Samples:
     anchors: np.ndarray
 
 
-def prepare_samples(grids, mode, horizon_min=30, paired_timing=False, feature_names=FEATURES, paired_density=False):
+def prepare_samples(grids, mode, horizon_min=30, paired_timing=False, feature_names=FEATURES,
+                    paired_density=False, *, history_steps=WINDOW):
     forecast_steps = horizon_min // STEP_MINUTES
     required_steps = max(HORIZON_MINUTES) // STEP_MINUTES if paired_timing or paired_density else forecast_steps
     paired_modes = CGM_MODES if paired_density else (*TIMING_MODES, mode) if paired_timing else ()
@@ -52,7 +51,7 @@ def prepare_samples(grids, mode, horizon_min=30, paired_timing=False, feature_na
     rows, inputs, targets, anchors = [], [], [], []
     for subject, grid in sorted(grids.items()):
         # Allow missing wearables and meal logs. Both models receive the same missing inputs.
-        x, y, origins = gd.make_windows(grid[feature_names], L=WINDOW, H=required_steps, max_input_missing=1.0,
+        x, y, origins = gd.make_windows(grid[feature_names], L=history_steps, H=required_steps, max_input_missing=1.0,
                                         use_tod=True, require_current_glucose=mode == "dense" or mode in TIMING_MODES)
         valid = np.ones(len(x), dtype=bool)
         if shared_indices:
