@@ -1,0 +1,49 @@
+model,scheme,scenario,horizon_min,rmse,mae,test_windows,test_subjects,seed,evidence
+optimized,personal,all,15,11.29371751802751,7.574545774810512,3196,7,42,identical routes from earlier replays
+xgboost+tefn,personal,all,15,11.29371751802751,7.574545774810512,3196,7,42,identical routes from earlier replays
+optimized,personal,all,30,17.821461300032414,11.8137856093621,3196,7,42,identical routes from earlier replays
+xgboost+tefn,personal,all,30,17.985571577567125,11.862150785147604,3196,7,42,identical routes from earlier replays
+optimized,personal,all,60,25.811843428986016,16.695449604790948,3196,7,42,identical routes from earlier replays
+xgboost+tefn,personal,all,60,26.203696997602368,16.935008869924726,3196,7,42,identical routes from earlier replays
+optimized,personal,meal_past_90m,15,15.407742870521494,11.17219105618634,712,7,42,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,15,15.407742870521494,11.17219105618634,712,7,42,identical routes from earlier replays
+optimized,personal,meal_past_90m,30,26.097812086894272,19.42002600436168,712,7,42,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,30,26.16589940663205,19.36582273268692,712,7,42,identical routes from earlier replays
+optimized,personal,meal_past_90m,60,36.59887775811655,26.8115980705747,712,7,42,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,60,37.32346549946367,27.13063173772623,712,7,42,identical routes from earlier replays
+optimized,personal,all,15,10.507018773745743,7.080223196448332,3200,7,43,identical routes from earlier replays
+xgboost+tefn,personal,all,15,10.507018773745743,7.080223196448332,3200,7,43,identical routes from earlier replays
+optimized,personal,all,30,17.74494303667042,11.698015125524163,3200,7,43,identical routes from earlier replays
+xgboost+tefn,personal,all,30,17.844765247912356,11.7658261517555,3200,7,43,identical routes from earlier replays
+optimized,personal,all,60,26.168807453605865,17.36728839432231,3200,7,43,identical routes from earlier replays
+xgboost+tefn,personal,all,60,26.27532107281402,17.25840533211395,3200,7,43,identical routes from earlier replays
+optimized,personal,meal_past_90m,15,15.229953514328525,11.347365852428592,702,7,43,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,15,15.229953514328525,11.347365852428592,702,7,43,identical routes from earlier replays
+optimized,personal,meal_past_90m,30,27.05650938516499,20.527707631217755,702,7,43,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,30,27.060242411773576,20.517498779584656,702,7,43,identical routes from earlier replays
+optimized,personal,meal_past_90m,60,36.50311607230542,27.35206169162584,702,7,43,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,60,36.25547284206357,26.80479082995605,702,7,43,identical routes from earlier replays
+optimized,personal,all,15,11.502412579078127,7.87646323119286,3159,7,48,identical routes from earlier replays
+xgboost+tefn,personal,all,15,11.502412579078127,7.87646323119286,3159,7,48,identical routes from earlier replays
+optimized,personal,all,30,17.913712187722698,12.19464281351684,3159,7,48,identical routes from earlier replays
+xgboost+tefn,personal,all,30,18.08618018245884,12.292224670811564,3159,7,48,identical routes from earlier replays
+optimized,personal,all,60,25.10895621450013,17.501012587674058,3159,7,48,identical routes from earlier replays
+xgboost+tefn,personal,all,60,25.546609206451567,17.619883910366188,3159,7,48,identical routes from earlier replays
+optimized,personal,meal_past_90m,15,15.860147299517267,11.989265919848645,672,7,48,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,15,15.860147299517267,11.989265919848645,672,7,48,identical routes from earlier replays
+optimized,personal,meal_past_90m,30,25.356044838528664,19.021809577337603,672,7,48,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,30,25.69796212152036,19.178096943939472,672,7,48,identical routes from earlier replays
+optimized,personal,meal_past_90m,60,32.981450673924414,25.011149409691217,672,7,48,identical routes from earlier replays
+xgboost+tefn,personal,meal_past_90m,60,33.62738058400981,25.530502754373146,672,7,48,identical routes from earlier replays
+optimized,personal,all,15,9.030400651053927,6.225168112908131,3210,7,321,final profile replay
+xgboost+tefn,personal,all,15,9.030400651053927,6.225168112908131,3210,7,321,final profile replay
+optimized,personal,all,30,15.610921203546855,10.63892018048598,3210,7,321,final profile replay
+xgboost+tefn,personal,all,30,15.57029250805722,10.627389615199716,3210,7,321,final profile replay
+optimized,personal,all,60,22.334925436865085,15.31052646742984,3210,7,321,final profile replay
+xgboost+tefn,personal,all,60,22.648869714711488,15.285588959307423,3210,7,321,final profile replay
+optimized,personal,meal_past_90m,15,12.812385043585104,9.489837134040185,664,7,321,final profile replay
+xgboost+tefn,personal,meal_past_90m,15,12.812385043585104,9.489837134040185,664,7,321,final profile replay
+optimized,personal,meal_past_90m,30,22.595286573639196,16.969964614353536,664,7,321,final profile replay
+xgboost+tefn,personal,meal_past_90m,30,22.604585233408585,17.158384203817057,664,7,321,final profile replay
+optimized,personal,meal_past_90m,60,28.15472703046963,21.1963194761836,664,7,321,final profile replay
+xgboost+tefn,personal,meal_past_90m,60,29.856346097594216,21.76102373700818,664,7,321,final profile replay

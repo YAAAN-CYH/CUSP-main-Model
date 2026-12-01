@@ -51,9 +51,9 @@ Each run saves `training.csv`, `metrics.csv` and `run.json` under `output/`. Met
 
 ## Compare multimodal CGMacros ensembles
 
-The [latest update](UPDATE_2026-12-01.md) documents the selected configuration, both held-out results and commands for reproducing them.
+The [original calibration update](UPDATE_2026-12-01.md) documents the weighted XGBoost and TEFN configuration. The [optimized profile](#run-the-optimized-cgmacros-profile) adds horizon-specific fusion.
 
-Run the experiment with XGBoost, PyPOTS, PyTorch and Pillow installed. The primary model is the weighted XGBoost and TEFN ensemble. Add `--include-tirex2` to run the full three-model comparison using TiRex-2 with `requirements-tirex2.txt` installed. Use `--cgmacros` to supply the ZIP or its enclosing directory. Add `--device cpu` to run without a CUDA-enabled PyTorch installation.
+Run the experiment with XGBoost, PyPOTS, PyTorch and Pillow installed. The default profile uses the weighted XGBoost and TEFN ensemble. Add `--include-tirex2` to run the full three-model comparison using TiRex-2 with `requirements-tirex2.txt` installed. Use `--cgmacros` to supply the ZIP or its enclosing directory. Add `--device cpu` to run without a CUDA-enabled PyTorch installation.
 
 ```sh
 python -m pip install -r requirements-cgmacros.txt
@@ -63,6 +63,34 @@ python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zi
 The experiment uses four hours of history, reconstructs the five-minute Dexcom and fifteen-minute Libre observation phases, and adds wearable activity and heart-rate history. Meal starts encode breakfast, lunch, dinner and snacks. Total calories, carbohydrate, protein, fat, fiber, consumed proportion and any recorded sugar become available at the uniquely matched post-meal photograph. Photographs are represented by colour and edge statistics from already available images. Enrollment profiles include participant characteristics, laboratory and fingerstick glucose measurements, gut-health scores and a training-participant PCA of taxon indicators. The experiment assumes those baseline reports are available and represents missing values explicitly. See the [CGMacros data description](https://physionet.org/content/cgmacros/1.0.0/).
 
 XGBoost uses detailed tabular features. TEFN and the optional TiRex-2 model use source-specific compressed channels fit on training participants. Base-model tuning, blend-weight fitting and testing use separate participants. The runner scores equal weights and nonnegative weights learned for each forecast lead. The output includes aggregate errors, paired differences, learned weights, input coverage and run settings.
+
+### Run the optimized CGMacros profile
+
+Use `--ensemble-profile optimized` to train and backtest the four-hour profile. The 15-minute lead reuses the original XGBoost and TEFN blend. The 30- and 60-minute leads learn separate weights for XGBoost, CatBoost and Ridge. Personal calibration is enabled by default at those two leads and uses resolved forecasts only after the corresponding CGM readings arrive. Separate participant groups fit the models, select model and calibration settings, learn fusion weights, and test the result.
+
+From `cusp-forecasting/`, run the following commands with the original [CGMacros 1.0.0 ZIP](https://physionet.org/content/cgmacros/1.0.0/).
+
+```sh
+python -m pip install -r requirements-cgmacros.txt
+python run_cgmacros_multimodal.py --cgmacros /path/to/CGMacros_dateshifted365.zip --ensemble-profile optimized --seed 321 --save-predictions --out output/cgmacros_optimized
+```
+
+The reported replay used CUDA. Add `--device cpu` for a CPU-only environment. Use `--ensemble-profile xgboost-tefn --personal-calibration` to run the original calibrated profile.
+
+Each run saves `metrics.csv`, `paired_differences.csv`, `learned_weights.csv`, `dynamic_input_coverage.csv` and `run.json`. The optional `--save-predictions` output, `test_predictions.csv`, includes issuance time, target time, measured glucose and both profiles' forecasts for matched test windows.
+
+#### Matched results
+
+Each split held out seven participants. The test participant groups do not overlap. The first three rows summarize the corresponding forecast routes from earlier replays that informed profile selection. Seed 321 was chosen by participant membership and run after fixing the final profile. Values show original → optimized participant-weighted RMSE in mg/dL.
+
+| Seed | Test windows | 15 min | 30 min | 60 min | 60 min, issued within 90 min after a meal |
+|---|---:|---:|---:|---:|---:|
+| 42 | 3,196 | 11.29 → 11.29 | 17.99 → 17.82 | 26.20 → 25.81 | 37.32 → 36.60 |
+| 43 | 3,200 | 10.51 → 10.51 | 17.84 → 17.74 | 26.28 → 26.17 | 36.26 → 36.50 |
+| 48 | 3,159 | 11.50 → 11.50 | 18.09 → 17.91 | 25.55 → 25.11 | 33.63 → 32.98 |
+| 321 | 3,210 | 9.03 → 9.03 | 15.57 → 15.61 | 22.65 → 22.33 | 29.86 → 28.15 |
+
+In the final holdout, overall 60-minute RMSE fell by 0.31 mg/dL and its paired 95% interval crossed zero. The post-meal 60-minute difference was −1.70 mg/dL with a paired 95% interval of [−3.10, −0.27], based on 664 windows. These are retrospective replays within CGMacros. [RMSE and MAE](reports/cgmacros_optimized_profile_metrics.csv) · [Paired differences](reports/cgmacros_optimized_profile_paired.csv)
 
 ### Early meal information
 

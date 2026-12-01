@@ -34,6 +34,12 @@ HISTORY_STEPS = 48
 FORECAST_STEPS = max(HORIZON_MINUTES) // STEP_MINUTES
 SINGLE_MODELS = ("xgboost", "tefn", "tirex2")
 PRIMARY = ("xgboost+tefn", "learned")
+OPTIMIZED = ("optimized", "learned")
+OPTIMIZED_MEMBERS = {
+    15: ("xgboost", "tefn"),
+    30: ("xgboost", "catboost", "ridge"),
+    60: ("xgboost", "catboost", "ridge"),
+}
 
 
 def eligible_grids(grids):
@@ -133,8 +139,11 @@ def base_forecasts(samples, compact, names, indices, frames, args):
     val_weights = subject_weights(names[indices["validation"]])
     settings = SimpleNamespace(seed=args.seed, threads=4, xgb_rounds=600, epochs=args.tefn_epochs,
                                batch_size=512, lr=1e-3, device=args.device)
-    results = {key: {part: [] for part in ("validation", "blend", "test")}
-               for key in ("xgboost_cgm_time", "xgboost", "tefn")}
+    model_names = ("xgboost_cgm_time", "xgboost", "tefn")
+    if args.ensemble_profile == "optimized":
+        from XGBOOSTmodel.point_alternatives import fit_alternatives
+        model_names += ("catboost", "ridge")
+    results = {key: {part: [] for part in ("validation", "blend", "test")} for key in model_names}
     chosen = {}
     for horizon in HORIZON_MINUTES:
         print(f"Fitting XGBoost and TEFN for {horizon} minutes", flush=True)
@@ -147,6 +156,11 @@ def base_forecasts(samples, compact, names, indices, frames, args):
                 ("direct_baseline", HISTORY_STEPS, False), ("residual_48", HISTORY_STEPS, True),
             ])),
         }
+        if args.ensemble_profile == "optimized":
+            print(f"Fitting Ridge and CatBoost for {horizon} minutes", flush=True)
+            forecasts, reports = fit_alternatives(target, xgb_full, indices, val_weights, settings)
+            candidates.update({report["model"]: (forecasts[f"pred_{report['model']}"], report)
+                               for report in reports})
         chosen[horizon] = {name: report for name, (_, report) in candidates.items()}
         for name, (pred, _) in candidates.items():
             for part in results[name]:
@@ -211,6 +225,24 @@ def assemble_ensembles(pred, targets, indices, names):
     return test_predictions, pd.DataFrame(learned)
 
 
+def fit_optimized_ensemble(pred, targets, indices, names, baseline_forecasts, baseline_weights):
+    blend = indices["blend"]
+    weights = subject_weights(names[blend])
+    forecasts = baseline_forecasts.copy()
+    # The first horizon uses the original forecast and the same fitted weights.
+    first = baseline_weights.model.eq(PRIMARY[0]) & baseline_weights.horizon_min.eq(HORIZON_MINUTES[0])
+    learned = baseline_weights.loc[first].assign(model=OPTIMIZED[0]).to_dict("records")
+    for i, horizon in enumerate(HORIZON_MINUTES[1:], start=1):
+        members = OPTIMIZED_MEMBERS[horizon]
+        blend_forecasts = np.column_stack([pred[name]["blend"][:, i] for name in members])
+        test_forecasts = np.column_stack([pred[name]["test"][:, i] for name in members])
+        coefficients = fit_weights(targets[blend, i], blend_forecasts, weights)
+        forecasts[:, i] = test_forecasts @ coefficients
+        learned.extend({"model": OPTIMIZED[0], "horizon_min": horizon, "member": name, "weight": value}
+                       for name, value in zip(members, coefficients))
+    return forecasts, pd.DataFrame(learned)
+
+
 def score_predictions(all_predictions, truth, test_metadata, seed):
     output, paired = [], []
     names = test_metadata.subject_id.to_numpy()
@@ -234,7 +266,9 @@ def score_predictions(all_predictions, truth, test_metadata, seed):
                                "test_windows": int(keep.sum()), "test_subjects": len(people)})
         draws = np.random.default_rng(seed).integers(0, len(people), size=(5000, len(people)))
         for (model, scheme), mse in holdout.items():
-            if scheme == "personal":
+            if model == OPTIMIZED[0]:
+                references = ((OPTIMIZED, (PRIMARY[0], "personal")) if scheme == "personal" else (PRIMARY,))
+            elif scheme == "personal":
                 references = (PRIMARY,)
             elif (model, scheme) == ("xgboost", "single"):
                 references = (("xgboost_cgm_time", "single"),)
@@ -262,6 +296,10 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--early-meal-photos", type=Path, help="Time-stamped meal-start embedding NPZ")
     parser.add_argument("--planned-meals", type=Path, help="CSV of time-stamped meal plans")
+    parser.add_argument("--ensemble-profile", choices=("xgboost-tefn", "optimized"), default="xgboost-tefn",
+                        help="Use the original blend or fit the best observed combination for each horizon")
+    parser.add_argument("--save-predictions", action="store_true",
+                        help="Export individual held-out forecasts with matched timestamps and actual glucose")
     parser.add_argument("--personal-calibration", action="store_true",
                         help="Correct weighted forecasts using the participant's resolved CGM errors")
     parser.add_argument("--personal-calibration-horizons", nargs="+", type=int, choices=HORIZON_MINUTES,
@@ -274,6 +312,8 @@ def main():
     parser.add_argument("--tirex-batch", type=int, default=64)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     args = parser.parse_args()
+    optimized = args.ensemble_profile == "optimized"
+    args.personal_calibration = args.personal_calibration or optimized
     if min(args.train_stride, args.eval_stride, args.tefn_epochs, args.tirex_epochs, args.tirex_batch) < 1:
         parser.error("Strides, epoch limits and batch size must be positive.")
 
@@ -304,19 +344,39 @@ def main():
     all_predictions, learned = assemble_ensembles(pred, targets, indices, names)
     primary_key = PRIMARY
     personal_calibration = []
+    if optimized:
+        all_predictions[OPTIMIZED], fitted_weights = fit_optimized_ensemble(
+            pred, targets, indices, names, all_predictions[PRIMARY], learned)
+        learned = pd.concat([learned, fitted_weights], ignore_index=True)
+        primary_key = OPTIMIZED
     if args.personal_calibration:
-        primary_key = (PRIMARY[0], "personal")
-        all_predictions[primary_key], personal_calibration = calibrate_forecasts(
-            samples.metadata, targets, all_predictions[PRIMARY], pred, learned, indices,
-            horizons=args.personal_calibration_horizons)
+        for model, scheme in dict.fromkeys((PRIMARY, primary_key)):
+            corrected, settings = calibrate_forecasts(
+                samples.metadata, targets, all_predictions[model, scheme], pred, learned, indices,
+                horizons=args.personal_calibration_horizons, model=model)
+            all_predictions[model, "personal"] = corrected
+            if model == primary_key[0]:
+                personal_calibration = settings
+        primary_key = (primary_key[0], "personal")
         print("Causal personal calibration", personal_calibration, flush=True)
     test = indices["test"]
     all_predictions["persistence", "single"] = np.broadcast_to(samples.anchors[test, None], targets[test].shape)
-    metrics, paired = score_predictions(all_predictions, targets[test], samples.metadata.iloc[test], args.seed)
+    test_metadata = samples.metadata.iloc[test]
+    metrics, paired = score_predictions(all_predictions, targets[test], test_metadata, args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     metrics.to_csv(args.out / "metrics.csv", index=False)
     paired.to_csv(args.out / "paired_differences.csv", index=False)
     learned.to_csv(args.out / "learned_weights.csv", index=False)
+    if args.save_predictions:
+        point = all_predictions[primary_key]
+        baseline = all_predictions[PRIMARY[0], primary_key[1]]
+        predictions = []
+        for i, horizon in enumerate(HORIZON_MINUTES):
+            predictions.append(test_metadata.assign(
+                target_time=test_metadata.forecast_time + pd.to_timedelta(horizon, unit="min"),
+                horizon_min=horizon, actual_mg_dl=targets[test, i], forecast_mg_dl=point[:, i],
+                baseline_mg_dl=baseline[:, i]))
+        pd.concat(predictions, ignore_index=True).to_csv(args.out / "test_predictions.csv", index=False)
     fields = pd.DataFrame({
         "input": feature_names + ["hour_sin", "hour_cos"],
         "train_observed_fraction": np.isfinite(samples.windows[indices["train"]]).mean(axis=(0, 1)),
@@ -334,10 +394,12 @@ def main():
         "personal_calibration": personal_calibration,
         "early_meal_inputs": early_meal,
     }
+    if optimized:
+        report["ensemble_members_by_horizon"] = OPTIMIZED_MEMBERS
     (args.out / "run.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     all_windows = metrics[metrics.scenario.eq("all")]
     primary = all_windows.loc[all_windows.model.eq(primary_key[0]) & all_windows.scheme.eq(primary_key[1])]
-    print("Primary weighted XGBoost + TEFN forecasts", flush=True)
+    print(f"Primary forecasts ({primary_key[0]}/{primary_key[1]})", flush=True)
     print(primary[["horizon_min", "rmse", "mae"]].round(3).to_string(index=False), flush=True)
     print(all_windows.pivot(index=["model", "scheme"], columns="horizon_min", values="rmse")
           .round(3).to_string(), flush=True)

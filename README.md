@@ -4,9 +4,11 @@ CUSP 是一个多模态血糖预测研究项目，探索在连续血糖监测（
 
 [CUSP 项目主页](https://yihanzhang-unc.github.io/Home/CUSP/) · [预测代码](cusp-forecasting/) · [实验说明](cusp-forecasting/CUSP_FUSION.md) · [汇总结果](cusp-forecasting/reports/density_ablation_metrics.csv)
 
-## 最新模型
+## 最新优化版
 
-使用过去 4 小时的 CGMacros 数据，以 XGBoost 和 TEFN 的加权融合预测未来 15、30 或 60 分钟的血糖。30 和 60 分钟预测可用个人已经测得的连续血糖读数校正近期偏差。两组受试者留出回测的 60 分钟 RMSE 分别从 28.10 降至 26.20、从 26.72 降至 26.28 mg/dL。[更新说明和复现命令](cusp-forecasting/UPDATE_2026-12-01.md) · [配对汇总结果](cusp-forecasting/reports/cgmacros_personal_calibration.csv)
+新版使用过去 4 小时的 CGMacros 数据。15 分钟预测采用 XGBoost＋TEFN 加权融合。30 和 60 分钟改用 XGBoost＋CatBoost＋Ridge 加权融合，并用个人已经测得的 CGM 读数校正偏差。运行时使用 `--ensemble-profile optimized`。
+
+相对上一版，四组回测的整体 60 分钟 RMSE 均下降 0.11 至 0.44 mg/dL。最终配置在新留出组的 60 分钟 RMSE 从 22.65 降至 22.33 mg/dL，餐后发出的 60 分钟预测从 29.86 降至 28.15 mg/dL。该组的整体 30 分钟 RMSE 从 15.57 升至 15.61 mg/dL。[优化版运行说明](cusp-forecasting/README.md#run-the-optimized-cgmacros-profile) · [四组回测汇总](cusp-forecasting/reports/cgmacros_optimized_profile_metrics.csv) · [此前版本说明](cusp-forecasting/UPDATE_2026-12-01.md)
 
 ## 项目内容
 

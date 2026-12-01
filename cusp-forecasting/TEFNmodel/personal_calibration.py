@@ -74,19 +74,19 @@ def select_calibration(validation_metadata, validation_truth, validation_point, 
     return best
 
 
-def calibrate_forecasts(metadata, truth, ordinary_test, members, learned, indices, *, horizons=HORIZON_MINUTES):
+def calibrate_forecasts(metadata, truth, ordinary_test, members, learned, indices, *,
+                        horizons=HORIZON_MINUTES, model="xgboost+tefn"):
     validation, test = indices["validation"], indices["test"]
     validation_metadata = metadata.iloc[validation]
     test_metadata = metadata.iloc[test]
-    coefficients = learned.loc[learned.model.eq("xgboost+tefn")].pivot(
-        index="horizon_min", columns="member", values="weight")
+    coefficients = learned.loc[learned.model.eq(model)].set_index(["horizon_min", "member"])["weight"]
     forecasts = ordinary_test.copy()
     details = []
     for i, horizon in enumerate(HORIZON_MINUTES):
         if horizon not in horizons:
             continue
-        point = sum(members[name]["validation"][:, i] * coefficients.at[horizon, name]
-                    for name in ("xgboost", "tefn"))
+        point = sum(members[name]["validation"][:, i] * weight
+                    for name, weight in coefficients.loc[horizon].items())
         settings = select_calibration(validation_metadata, truth[validation, i], point, horizon)
         bias, support = personal_bias(test_metadata, truth[test, i], ordinary_test[:, i], horizon,
                                       settings["lookback_hours"], settings["same_meal_context"])
