@@ -1,5 +1,9 @@
 # CUSP glucose forecasting
 
+**Single-CGM baseline comparison** · [Experiment design and results](embc2027/deep/README.md) · [Aggregate metrics](embc2027/deep/results/scores.csv) · [Download the offline comparison](https://raw.githubusercontent.com/YAAAN-CYH/CUSP-main-Model/main/cusp-forecasting/embc2027/deep/results/index.html)
+
+The exploratory benchmark evaluates 11 neural and linear configurations with Dexcom as the only CGM. It simulates reporting delays for both input readings and personal calibration. The earlier optimized CGMacros results below use the dual-sensor pipeline. To reproduce that earlier implementation, use [the previous revision](https://github.com/YAAAN-CYH/CUSP-main-Model/tree/8611d27a3a506636b986fa0a7f0fe82d80f94ccd/cusp-forecasting).
+
 CUSP compares glucose forecasts from XGBoost, TEFN, Ridge and CatBoost using participant-held-out evaluation on [BIG IDEAs Lab 1.1.3](https://physionet.org/content/big-ideas-lab-glycemic-wearable/1.1.3/). The models can forecast 15, 30 or 60 minutes ahead. The same evaluation runner covers dense CGM and simulated schedules with four, two, one or zero recent readings.
 
 ## Run the extended experiment

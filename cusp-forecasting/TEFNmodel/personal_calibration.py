@@ -3,17 +3,18 @@
 import numpy as np
 import pandas as pd
 
-from run_cusp_fusion import HORIZON_MINUTES, subject_weights
+from run_cusp_fusion import HORIZON_MINUTES, subject_weights, timeline_visible
 
 
 LOOKBACK_HOURS = (2, 6, 24, 72)
 MIN_HISTORY = 3
 
 
-def rolling_bias(observed_at, residuals, origins, lookback_hours):
+def rolling_bias(observed_at, residuals, origins, lookback_hours, gap_minutes=0):
     """Use residuals that have been observed by each inclusive forecast cutoff."""
     left = np.searchsorted(observed_at, origins - np.timedelta64(lookback_hours, "h"), side="left")
-    right = np.searchsorted(observed_at, origins, side="right")
+    right = np.searchsorted(observed_at, origins - np.timedelta64(gap_minutes, "m"), side="right")
+    right = np.maximum(left, right)
     count = right - left
     sums = np.r_[0., residuals.cumsum()]
     return np.divide(sums[right] - sums[left], count, out=np.zeros(len(origins)), where=count >= MIN_HISTORY), count
@@ -30,15 +31,30 @@ def personal_bias(metadata, truth, point, horizon, lookback_hours, same_meal_con
     if truth.shape != (len(times),) or point.shape != truth.shape:
         raise ValueError("Forecasts and measured glucose must align with the forecast timestamps")
 
-    residual = truth - point
+    # Fixed sparse schedules describe per-window inputs, not a continuous
+    # feedback stream. Never infer access to additional values between slots.
+    def setting(key, default):
+        if key not in metadata:
+            return default
+        values = metadata[key].unique()
+        if len(values) != 1:
+            raise ValueError(f"Mixed {key} in calibration; evaluate scenarios separately")
+        return values[0]
+
+    if setting("cgm_mode", "dense") != "dense":
+        return np.zeros(len(times)), np.zeros(len(times), dtype=bool)
+    gap = int(setting("block_missing_minutes", 0))
+    delay = np.timedelta64(horizon, "m")
+    available = timeline_visible(subjects, times + delay, float(setting("random_missing_rate", 0)),
+                                 int(setting("missing_seed", 0)))
+    residual = np.where(available, truth - point, np.nan)
     bias = np.zeros(len(times))
     support = np.zeros(len(times), dtype=bool)
-    delay = np.timedelta64(horizon, "m")
     for subject in np.unique(subjects):
         rows = np.flatnonzero(subjects == subject)
         rows = rows[np.argsort(times[rows])]
         resolved = rows[np.isfinite(residual[rows])]
-        estimate, count = rolling_bias(times[resolved] + delay, residual[resolved], times[rows], lookback_hours)
+        estimate, count = rolling_bias(times[resolved] + delay, residual[resolved], times[rows], lookback_hours, gap)
         bias[rows] = estimate
         support[rows] = count >= MIN_HISTORY
         if not same_meal_context:
@@ -47,7 +63,7 @@ def personal_bias(metadata, truth, point, horizon, lookback_hours, same_meal_con
             matching = rows[after_meal[rows] == context]
             previous = resolved[after_meal[resolved] == context]
             matched, count = rolling_bias(times[previous] + delay, residual[previous], times[matching],
-                                          lookback_hours)
+                                          lookback_hours, gap)
             available = count >= MIN_HISTORY
             bias[matching[available]] = matched[available]
     return bias, support

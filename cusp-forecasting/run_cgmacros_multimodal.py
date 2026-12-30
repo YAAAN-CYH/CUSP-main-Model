@@ -22,10 +22,18 @@ from sklearn.preprocessing import StandardScaler
 
 import train_tirex2 as tirex
 from run_cgmacros_external import ZIP_NAME
-from run_cusp_fusion import HORIZON_MINUTES, STEP_MINUTES, Samples, gd, subject_weights
+from run_cusp_fusion import (
+    HORIZON_MINUTES,
+    STEP_MINUTES,
+    Samples,
+    apply_cgm_missingness,
+    resolve_offsets,
+    gd,
+    subject_weights,
+)
 from TEFNmodel.cgmacros_features import baseline_features, load_cgmacros
 from TEFNmodel.early_meal_features import add_early_meals
-from TEFNmodel.personal_calibration import calibrate_forecasts
+from TEFNmodel.personal_calibration import calibrate_forecasts, personal_bias, select_calibration
 from TEFNmodel.run_comparison5 import tefn_candidates
 from XGBOOSTmodel.glucose_prediction import tree_features, xgb_candidates
 
@@ -54,14 +62,15 @@ def split_roles(people, seed):
     return split
 
 
-def prepare_windows(grids, train_stride, eval_stride, seed):
+def prepare_windows(grids, train_stride, eval_stride, seed, *, single_cgm=False):
     eligible = eligible_grids(grids)
     people = sorted({key.split("-segment-")[0] for key in eligible})
     split = split_roles(people, seed)
     role = {person: group for group, ids in split.items() for person in ids}
     stride = {person: train_stride if role[person] == "train" else eval_stride for person in people}
     feature_names = [name for name in next(iter(eligible.values()))
-                     if name != "minutes_since_meal" and not name.startswith("_")]
+                     if name != "minutes_since_meal" and not name.startswith("_")
+                     and not (single_cgm and name.startswith("libre_"))]
     features, targets, rows, counts = [], [], [], dict.fromkeys(people, 0)
     for key, grid in sorted(eligible.items()):
         person = key.split("-segment-")[0]
@@ -84,6 +93,8 @@ def compress_modalities(samples, features, static, training):
     matrices = []
     for prefix, components in (("libre_", 1), ("wear_", 2), ("meal_", 2), ("photo_", 1)):
         columns = [i for i, f in enumerate(features) if f.startswith(prefix)]
+        if not columns:
+            continue
         raw = samples.windows[:, :, columns]
         n, steps, channels = raw.shape
         matrix = raw.reshape(-1, channels)
@@ -108,9 +119,14 @@ def compress_modalities(samples, features, static, training):
 def build_frames(samples, features, static):
     base, base_small = tree_features(replace(samples, windows=samples.windows[:, :, [0, -2, -1]]), ["glucose"])
     glucose = samples.windows[:, :, 0]
-    older = glucose[:, :24]
-    extended = {"glucose_older_2h_mean": older.mean(1), "glucose_older_2h_std": older.std(1),
-                "glucose_4h_mean": glucose.mean(1), "glucose_4h_std": glucose.std(1)}
+    extended = {}
+    for period, values in (("older_2h", glucose[:, :24]), ("4h", glucose)):
+        observed = pd.DataFrame(values)
+        extended[f"glucose_{period}_mean"] = observed.mean(axis=1)
+        extended[f"glucose_{period}_std"] = observed.std(axis=1, ddof=0)
+        extended[f"glucose_{period}_coverage"] = observed.notna().mean(axis=1)
+    if "last_visible_age_min" in samples.metadata:
+        extended["last_visible_age_min"] = samples.metadata.last_visible_age_min.to_numpy()
     for minutes in (150, 180, 210, 235):
         extended[f"glucose_lag_{minutes}min"] = glucose[:, -(minutes // STEP_MINUTES + 1)]
     base = base.assign(**extended)
@@ -147,7 +163,7 @@ def base_forecasts(samples, compact, names, indices, frames, args):
     chosen = {}
     for horizon in HORIZON_MINUTES:
         print(f"Fitting XGBoost and TEFN for {horizon} minutes", flush=True)
-        target = replace(samples, targets=samples.targets[:, :horizon // STEP_MINUTES])
+        target = resolve_offsets(replace(samples, targets=samples.targets[:, :horizon // STEP_MINUTES]), indices["train"])
         neural = replace(target, windows=compact)
         candidates = {
             "xgboost_cgm_time": best(xgb_candidates(target, xgb_base, small_base, indices, val_weights, settings)),
@@ -310,12 +326,28 @@ def main():
     parser.add_argument("--include-tirex2", action="store_true", help="Run the full three-model comparison")
     parser.add_argument("--tirex-epochs", type=int, default=3)
     parser.add_argument("--tirex-batch", type=int, default=64)
+    parser.add_argument("--random-missing-rate", type=float, default=0.0,
+                        help="MCAR fraction of observed CGM history points to hide")
+    parser.add_argument("--block-missing-minutes", type=int, default=0,
+                        help="Hide the most recent N minutes of CGM history")
+    parser.add_argument("--missing-seed", type=int, default=2026,
+                        help="Random seed for CGM missingness")
+    parser.add_argument("--sensor-mode", choices=("single", "dual"), default=None,
+                        help="Default: single Dexcom for masked runs, dual for dense. Dual always retains Libre.")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     args = parser.parse_args()
     optimized = args.ensemble_profile == "optimized"
     args.personal_calibration = args.personal_calibration or optimized
     if min(args.train_stride, args.eval_stride, args.tefn_epochs, args.tirex_epochs, args.tirex_batch) < 1:
         parser.error("Strides, epoch limits and batch size must be positive.")
+    if not 0 <= args.random_missing_rate <= 1:
+        parser.error("--random-missing-rate must be in [0, 1].")
+    if not 0 <= args.block_missing_minutes <= 4 * 60 or args.missing_seed < 0:
+        parser.error("Gap must be within the 240-minute history and seed nonnegative.")
+    masked = bool(args.random_missing_rate or args.block_missing_minutes)
+    args.sensor_mode = args.sensor_mode or ("single" if masked else "dual")
+    if masked and args.include_tirex2:
+        parser.error("TiRex-2 requires dense CGM. Omit --include-tirex2 for masked runs.")
 
     torch.set_num_threads(4)
     archive = args.cgmacros / ZIP_NAME if args.cgmacros.is_dir() else args.cgmacros
@@ -328,7 +360,10 @@ def main():
         grids, early_meal = add_early_meals(grids, archive, training_people,
                                           args.early_meal_photos, args.planned_meals)
         print("Early meal inputs", early_meal, flush=True)
-    samples, feature_names, split, eligible_count = prepare_windows(grids, args.train_stride, args.eval_stride, args.seed)
+    samples, feature_names, split, eligible_count = prepare_windows(
+        grids, args.train_stride, args.eval_stride, args.seed, single_cgm=args.sensor_mode == "single")
+    samples = apply_cgm_missingness(samples, args.random_missing_rate, args.block_missing_minutes,
+                                    args.missing_seed)
     del grids
     names = samples.metadata.subject_id.to_numpy()
     indices = {part: np.flatnonzero(np.isin(names, people)) for part, people in split.items()}
@@ -344,6 +379,7 @@ def main():
     all_predictions, learned = assemble_ensembles(pred, targets, indices, names)
     primary_key = PRIMARY
     personal_calibration = []
+    catboost_calibration = []
     if optimized:
         all_predictions[OPTIMIZED], fitted_weights = fit_optimized_ensemble(
             pred, targets, indices, names, all_predictions[PRIMARY], learned)
@@ -357,10 +393,48 @@ def main():
             all_predictions[model, "personal"] = corrected
             if model == primary_key[0]:
                 personal_calibration = settings
+        # Calibrate the single CatBoost comparator with the same rule so that
+        # the final CUSP comparison is against a calibrated strong baseline.
+        catboost_calibration = []
+        if "catboost" in pred:
+            corrected = all_predictions["catboost", "single"].copy()
+            validation_metadata = samples.metadata.iloc[indices["validation"]]
+            test_metadata = samples.metadata.iloc[indices["test"]]
+            for i, horizon in enumerate(HORIZON_MINUTES):
+                if horizon not in args.personal_calibration_horizons:
+                    continue
+                settings = select_calibration(
+                    validation_metadata,
+                    targets[indices["validation"], i],
+                    pred["catboost"]["validation"][:, i],
+                    horizon,
+                )
+                bias, support = personal_bias(
+                    test_metadata,
+                    targets[indices["test"], i],
+                    corrected[:, i],
+                    horizon,
+                    settings["lookback_hours"],
+                    settings["same_meal_context"],
+                )
+                corrected[:, i] += settings["strength"] * bias
+                catboost_calibration.append({
+                    "horizon_min": horizon,
+                    **settings,
+                    "test_supported_windows": int(support.sum()),
+                    "test_adjusted_windows": int(np.count_nonzero(settings["strength"] * bias)),
+                })
+            all_predictions["catboost", "personal"] = corrected
         primary_key = (primary_key[0], "personal")
         print("Causal personal calibration", personal_calibration, flush=True)
     test = indices["test"]
-    all_predictions["persistence", "single"] = np.broadcast_to(samples.anchors[test, None], targets[test].shape)
+    visible = np.isfinite(samples.anchors[test])
+    if visible.all():
+        all_predictions["persistence", "single"] = np.broadcast_to(samples.anchors[test, None], targets[test].shape)
+    else:
+        fallback = np.average(targets[indices["train"]], axis=0, weights=subject_weights(names[indices["train"]]))
+        all_predictions["persistence_or_train_mean", "single"] = np.where(
+            visible[:, None], samples.anchors[test, None], fallback)
     test_metadata = samples.metadata.iloc[test]
     metrics, paired = score_predictions(all_predictions, targets[test], test_metadata, args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -372,10 +446,17 @@ def main():
         baseline = all_predictions[PRIMARY[0], primary_key[1]]
         predictions = []
         for i, horizon in enumerate(HORIZON_MINUTES):
+            extra = {}
+            extra["uncalibrated_mg_dl"] = all_predictions[primary_key[0], "learned"][:, i]
+            if ("catboost", "single") in all_predictions:
+                extra["catboost_mg_dl"] = all_predictions["catboost", "single"][:, i]
+            if ("catboost", "personal") in all_predictions:
+                extra["catboost_calibrated_mg_dl"] = all_predictions["catboost", "personal"][:, i]
             predictions.append(test_metadata.assign(
                 target_time=test_metadata.forecast_time + pd.to_timedelta(horizon, unit="min"),
                 horizon_min=horizon, actual_mg_dl=targets[test, i], forecast_mg_dl=point[:, i],
-                baseline_mg_dl=baseline[:, i]))
+                baseline_mg_dl=baseline[:, i],
+                **extra))
         pd.concat(predictions, ignore_index=True).to_csv(args.out / "test_predictions.csv", index=False)
     fields = pd.DataFrame({
         "input": feature_names + ["hour_sin", "hour_cos"],
@@ -384,6 +465,7 @@ def main():
     })
     fields.to_csv(args.out / "dynamic_input_coverage.csv", index=False)
     report = {
+        "protocol": "timeline_v2", "history_minutes": HISTORY_STEPS * STEP_MINUTES,
         "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
         "subjects": split, "window_counts": counts, "eligible_origins": eligible_count,
         "assumption": "Enrollment lab and microbiome reports were available at forecast time in this retrospective benchmark.",
@@ -392,6 +474,7 @@ def main():
         "baseline_columns": list(static.columns), "models": models,
         "primary_model": {"model": primary_key[0], "scheme": primary_key[1]},
         "personal_calibration": personal_calibration,
+        "catboost_calibration": catboost_calibration if "catboost" in pred else [],
         "early_meal_inputs": early_meal,
     }
     if optimized:

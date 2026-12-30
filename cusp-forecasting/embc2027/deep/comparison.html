@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CUSP · 血糖预测基线对比</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:28px 4%;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#132d43;background:#f5f8fa}
+header,nav,form{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header{border-bottom:1px solid #bfd1db;padding-bottom:15px;color:#50677a}
+b,summary{color:#06685f}header b{letter-spacing:.1em}h1{margin:18px 0;font-size:clamp(22px,3vw,31px)}
+nav{gap:6px;justify-content:start}button,select{font:inherit;border:1px solid #b5cbd6;background:white;color:#15364b;padding:6px 10px;border-radius:6px;cursor:pointer}
+button:hover,button:focus,button.on{background:#164565;color:white}
+form{margin:16px 0;align-items:end}
+label{color:#435d71;font-size:13px;flex:1}
+select{display:block;margin-top:4px;width:100%;min-width:120px;font-size:14px}
+section{background:white;border-radius:10px;border:1px solid #dae5eb;overflow:hidden}
+#note{background:#e4f4ef;padding:12px 16px;color:#175f58}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:7px 12px;text-align:right;border-bottom:1px solid #edf1f4}
+th{color:#4b6175;font-size:12px;background:#f9fbfc}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:#fff;z-index:1;font-weight:600}
+td:nth-child(2){min-width:140px;width:22%;position:relative;font-weight:700}
+i{position:absolute;top:21%;left:0;height:58%;border-radius:2px}
+span{position:relative}tr:hover td{background:#f1f7fb}
+.ref{color:#305787}.uni{color:#9b511b}.net{color:#076e62}
+footer,p{font-size:13px;color:#465f73;margin:10px 0}
+summary{cursor:pointer;font-weight:600}details{padding:10px 0}a{color:#275b84}
+</style>
+<header><b>CUSP / CGMACROS</b> 单传感器实验 · 探索性对比</header>
+<h1>血糖预测模型对比</h1>
+<nav aria-label="常用对比">
+<button type="button">读数按时到达</button>
+<button type="button">延迟 120 分钟 · 完整训练</button>
+<button type="button">延迟 120 分钟 · 混合训练</button>
+</nav>
+<form>
+<label>受试者划分<select id="split"><option value="321">主划分 321</option><option value="42">第二划分 42</option></select></label>
+<label>训练数据<select id="training"><option value="dense">完整观测</option><option value="augmented">混合缺失</option></select></label>
+<label style="flex:1.6">测试时读数可用性<select id="scenario"><option value="dense">按时到达</option></select></label>
+<label>预测未来<select id="horizon"><option>15</option><option>30</option><option selected>60</option></select></label>
+<label>排序依据<select id="metric"><option value="rmse">最终 RMSE</option><option value="raw_rmse">原始 RMSE</option><option value="mae">最终 MAE</option></select></label>
+</form>
+<section>
+<div id="note" role="status"></div>
+<div class="scroll"><table>
+<thead><tr><th>模型</th><th id="measure"></th><th id="other"></th><th id="third"></th><th>种子 SD</th><th>相对 CUSP [95% 区间]</th><th>混合减完整</th></tr></thead>
+<tbody></tbody>
+</table></div>
+</section>
+<footer>
+<div><strong class="ref">既有参照</strong>　<strong class="net">新增多模态</strong>　<strong class="uni">新增仅 CGM</strong>　 · 　所有误差及差值均为 mg/dL，越低越好。条形从零起，按当前最大值缩放。</div>
+<p id="availability"></p>
+<details open><summary>如何解读差值和区间</summary>
+<p>新增模型按三个随机种子分别计算参与者等权指标，再求均值。种子 SD 是最终 RMSE 的样本标准差。相对 CUSP 为当前模型减去相同条件下的 CUSP，混合减完整为同一模型两种训练的差值，两列始终使用最终 RMSE。负值表示误差下降。横线表示未计算或无匹配参照。</p>
+<p>95% 区间来自 5,000 次按人配对重抽样，每组仅 7 人，未作多重比较校正。两组测试人员不重叠，两次实验来自同一数据集。模型排名仅描述相应条件，不用于测试集调参。</p>
+</details>
+<details><summary>数据可用性和校准</summary>
+<p>每个预测时点使用过去 48 个五分钟时间格。延迟同时影响 CGM 输入和反馈。随机缺失的三个掩码分别展示。预测未来 15 分钟使用原始值，30 和 60 分钟按验证集设置，仅用已到达的个人反馈修正。Persistence* 复用最近可见值，整个窗口不可见时回退至训练均值。主划分混合训练下的 60 分钟 CUSP 权重全部给了 XGBoost。</p>
+<p>多模态模型和既有树模型的输入表示、训练目标有差异。仅 CGM 模型不使用其他模态或餐食上下文。新增模型为本地适配版。详细条件见随附的实验说明。</p>
+</details>
+<a href="scores.csv">全部指标 CSV</a>　<a href="training_effect.csv">训练差值及区间 CSV</a>　<a href="per_init.csv">逐种子结果 CSV</a>
+</footer>
+<script>
+const data=/*SCORES*/[];
+const el=id=>document.getElementById(id), value=id=>el(id).value
+const presets=[['dense','dense'],['dense','gap120'],['augmented','gap120']]
+for (const n of [30,60,120,240]) el('scenario').add(new Option('持续延迟 '+n+' 分钟','gap'+n))
+for (const p of [10,30,50]) for(const s of [2026,2027,2028]) el('scenario').add(new Option('随机缺失 '+p+'% · '+s,'mcar'+p+'_s'+s))
+const buttons=document.querySelectorAll('button')
+buttons.forEach((button,i)=>button.onclick=()=>{
+ el('training').value=presets[i][0]; el('scenario').value=presets[i][1]
+ el('horizon').value='60'; el('metric').value='rmse'; render()
+})
+const fmt=n=>n==null?'—':n.toFixed(2), diff=n=>n==null?'—':(n>0?'+':'')+fmt(n)
+const titles={rmse:'最终 RMSE',raw_rmse:'原始 RMSE',mae:'最终 MAE'}
+function render(){
+ const key=value('metric'),[b,c]=Object.keys(titles).filter(k=>k!==key)
+ const rows=data.filter(r=>r.split==value('split') && r.training==value('training') && r.scenario==value('scenario') && r.horizon==value('horizon')).sort((x,y)=>x[key]-y[key])
+ const top=rows[0],max=rows[rows.length-1][key]
+ buttons.forEach((button,i)=>button.classList.toggle('on',top.training===presets[i][0] && top.scenario===presets[i][1] && top.horizon===60 && key==='rmse'))
+ el('measure').textContent=titles[key];el('other').textContent=titles[b];el('third').textContent=titles[c]
+ el('note').textContent=top.people+' 人 · '+top.windows.toLocaleString('en-US')+' 个时点 · 预测未来 '+top.horizon+' 分钟　|　'+rows.length+' 个配置中，'+top.model+' 的'+titles[key]+' 最低，为 '+fmt(top[key])+' mg/dL'
+ el('availability').textContent=rows.length===11?'该条件没有匹配的既有参照，仅列出新增模型。':'既有模型使用相同时点的已保存预测。'
+ document.querySelector('tbody').innerHTML=rows.map(r=>{
+  const group=r.init_sd==null?'ref':r.model.endsWith('-CGM')?'uni':'net'
+  const bg={ref:'#d9e6fb',net:'#cdeee4',uni:'#f9e7cd'}[group]
+  const ci=r.CUSP_delta==null?'—':diff(r.CUSP_delta)+' ['+fmt(r.CUSP_lo)+', '+fmt(r.CUSP_hi)+']'
+  return '<tr><td class="'+group+'">'+r.model+'</td><td><i style="background:'+bg+';width:'+90*r[key]/max+'%"></i><span>'+fmt(r[key])+'</span></td><td>'+fmt(r[b])+'</td><td>'+fmt(r[c])+'</td><td>'+fmt(r.init_sd)+'</td><td>'+ci+'</td><td>'+diff(r.augmented_minus_dense)+'</td></tr>'
+ }).join('')
+}
+document.querySelector('form').onchange=render
+render()
+</script>
+</html>

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import minimize
 
 from TEFNmodel import glucose_data5 as gd
 
@@ -92,6 +93,53 @@ def prepare_samples(grids, mode, horizon_min=30, paired_timing=False, feature_na
     return Samples(metadata, np.concatenate(inputs), np.concatenate(targets), np.concatenate(anchors))
 
 
+def timeline_visible(subjects, timestamps, rate, seed):
+    """Draw once per person and time, independent of window stride, order and split."""
+    if rate == 0:
+        return np.ones(timestamps.shape, dtype=bool)
+    ids = pd.util.hash_array(np.asarray(subjects, dtype=str))
+    ids = ids.reshape((-1,) + (1,) * (timestamps.ndim - 1))
+    # Stateless SplitMix64 finalizer on participant, seed and timestamp.
+    t = timestamps.astype("datetime64[ns]").view(np.uint64)
+    z = (t ^ ids) + np.uint64(seed) * np.array([0x9E3779B97F4A7C15], dtype=np.uint64)
+    z = (z ^ (z >> 30)) * np.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)) * np.uint64(0x94D049BB133111EB)
+    z ^= z >> 31
+    return (z >> 11) * (1.0 / 2**53) >= rate
+
+
+def apply_cgm_missingness(samples, rate, block_minutes, seed):
+    """Mask the primary sensor. A recent gap is a rolling observation delay."""
+    if not 0 <= rate <= 1 or block_minutes < 0 or seed < 0:
+        raise ValueError("Invalid missingness settings")
+    meta = samples.metadata.copy()
+    windows = samples.windows.copy()
+    glucose = windows[:, :, 0]
+    ages = np.arange(glucose.shape[1]-1, -1, -1) * STEP_MINUTES
+    glucose[:, ages < block_minutes] = np.nan
+    if rate:
+        times = meta.forecast_time.to_numpy(dtype="datetime64[ns]")[:, None] - ages * np.timedelta64(1, "m")
+        glucose[~timeline_visible(meta.subject_id, times, rate, seed)] = np.nan
+    observed = np.isfinite(glucose)
+    last = glucose.shape[1] - 1 - observed[:, ::-1].argmax(axis=1)
+    anchors = glucose[np.arange(len(glucose)), last].copy()
+    meta["visible_readings"] = observed.sum(axis=1)
+    meta["last_visible_age_min"] = np.where(observed.any(axis=1), ages[last], np.nan)
+    meta["random_missing_rate"] = float(rate)
+    meta["block_missing_minutes"] = int(block_minutes)
+    meta["missing_seed"] = int(seed)
+    return replace(samples, windows=windows, metadata=meta, anchors=anchors)
+
+
+def resolve_offsets(samples, train):
+    """Only residual offsets use the training mean when no glucose is visible."""
+    if np.isfinite(samples.anchors).all():
+        return samples
+    weights = subject_weights(samples.metadata.subject_id.to_numpy()[train])
+    mean = np.average(samples.targets[train, -1, 0], weights=weights)
+    return replace(samples, anchors=np.where(np.isfinite(samples.anchors), samples.anchors, mean).astype(np.float32))
+
+
 def subject_weights(subjects):
     _, inverse, counts = np.unique(subjects, return_inverse=True, return_counts=True)
     return 1 / counts[inverse]
@@ -123,6 +171,28 @@ def fit_blend_weight(truth, xgb_pred, tefn_pred, subjects):
     if denom <= np.finfo(float).eps:
         return 0.5
     return float(np.clip(np.dot(weights, difference * (truth - tefn_pred)) / denom, 0, 1))
+
+
+def fit_weights(truth, predictions, subjects):
+    """Fit nonnegative participant-weighted blend weights summing to one."""
+    weights = subject_weights(subjects)
+    errors = np.column_stack(predictions) - np.asarray(truth)[:, None]
+    covariance = (errors.T * weights) @ errors / weights.sum()
+    covariance = covariance / max(float(np.diag(covariance).mean()), 1e-8)
+    count = errors.shape[1]
+    result = minimize(
+        lambda x: float(x @ covariance @ x),
+        np.full(count, 1 / count),
+        jac=lambda x: 2 * (covariance @ x),
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * count,
+        constraints={"type": "eq", "fun": lambda x: x.sum() - 1,
+                     "jac": lambda x: np.ones_like(x)},
+        options={"ftol": 1e-10},
+    )
+    if not result.success:
+        raise RuntimeError(f"Blend-weight optimization failed: {result.message}")
+    return result.x
 
 
 def evaluate_fold(samples, frame, base_features, split, args):

@@ -4,7 +4,25 @@ CUSP 是一个多模态血糖预测研究项目，探索在连续血糖监测（
 
 [CUSP 项目主页](https://yihanzhang-unc.github.io/Home/CUSP/) · [预测代码](cusp-forecasting/) · [实验说明](cusp-forecasting/CUSP_FUSION.md) · [汇总结果](cusp-forecasting/reports/density_ablation_metrics.csv)
 
-## 最新优化版
+## 单 CGM 深度学习与线性基线
+
+[实验设计与复现](cusp-forecasting/embc2027/deep/README.md) · [全部指标](cusp-forecasting/embc2027/deep/results/scores.csv) · [交互表 HTML](cusp-forecasting/embc2027/deep/results/index.html)（下载后用浏览器打开）
+
+新增 11 个模型配置，在 CGMacros 的两个受试者划分上完成 132 次训练。连续血糖只使用 Dexcom。每次预测使用过去 4 小时的输入，延迟同时影响血糖读数和个人校准反馈。下表给出主划分的 60 分钟预测 RMSE，单位为 mg/dL，越低越好。
+
+| 模型 | 完整训练，按时到达 | 完整训练，延迟 120 分钟 | 混合缺失训练，延迟 120 分钟 |
+|---|---:|---:|---:|
+| CUSP | 22.32 | 40.76 | 31.40 |
+| CatBoost | 22.56 | 42.18 | 30.93 |
+| LSTM | 24.09 | 38.34 | 34.68 |
+| Transformer | 24.35 | 36.65 | 32.98 |
+| TCN | 24.54 | 38.65 | 31.96 |
+
+表中为最终误差。混合训练下延迟 120 分钟时，TCN 的原始 RMSE 为 41.76，个人校准后为 31.96。主划分该条件下 CUSP 的权重全部给了 XGBoost。每个划分仅有 7 名测试参与者，结果用于探索。公开文件只包含代码和汇总指标，复训需自行取得 CGMacros 数据。
+
+## 早期双 CGM 优化版
+
+以下结果使用 Dexcom 和 Libre，特征与本次单 CGM 实验有差异。复现这组历史结果请使用[对应的代码版本](https://github.com/YAAAN-CYH/CUSP-main-Model/tree/8611d27a3a506636b986fa0a7f0fe82d80f94ccd)。
 
 用过去 4 小时的 CGMacros 数据预测未来血糖。新版按预测时距选择融合模型。
 
